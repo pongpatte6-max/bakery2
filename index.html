@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Bakery POS - ขนมบ้านเสือ</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- html2canvas library สำหรับแปลง HTML เป็นรูปภาพ -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <!-- Google Font: Prompt -->
+    <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600&display=swap" rel="stylesheet">
+    <style>
+        body { 
+            font-family: 'Prompt', sans-serif; 
+            background-color: #0f1115; 
+            color: #e5e7eb;
+            overscroll-behavior: none; /* ป้องกันการดึงหน้าเว็บ */
+        }
+        
+        /* สไตล์สำหรับการสั่งพิมพ์ผ่าน Browser */
+        @media print {
+            body * { visibility: hidden; }
+            #receipt-print-area, #receipt-print-area * { visibility: visible; }
+            #receipt-print-area {
+                position: absolute;
+                left: 0;
+                top: 0;
+                width: 80mm; /* หน้ากว้างมาตรฐานบิลความร้อน */
+                margin: 0;
+                padding: 10px;
+                background-color: white;
+                display: block !important;
+                color: black !important;
+            }
+            #receipt-print-area button { display: none !important; }
+            #receipt-print-area {
+                font-size: 12px !important;
+                line-height: 1.2;
+            }
+        }
+
+        /* แต่ง Scrollbar */
+        ::-webkit-scrollbar { width: 4px; }
+        ::-webkit-scrollbar-track { background: #181b22; }
+        ::-webkit-scrollbar-thumb { background: #374151; border-radius: 2px; }
+
+        /* พื้นที่เฉพาะสำหรับ Render รูปภาพใบเสร็จเพื่อดาวน์โหลด (ซ่อนไว้) */
+        #receipt-download-container {
+            position: absolute;
+            left: -9999px;
+            top: -9999px;
+        }
+    </style>
+</head>
+<body class="pb-24">
+
+    <!-- Navbar Luxury -->
+    <header class="bg-[#181b22] border-b border-[#2a2f3d] text-white p-3.5 sticky top-0 z-40 backdrop-blur-md bg-opacity-90 flex justify-between items-center shadow-lg">
+        <h1 class="text-sm font-semibold tracking-wider text-[#d4af37]">✨ ขนมบ้านเสือ</h1>
+        <div class="flex gap-1.5 overflow-x-auto py-1">
+            <button onclick="switchTab('pos')" id="btn-pos" class="bg-[#d4af37] text-black px-4 py-1.5 rounded-lg text-xs font-medium transition shadow whitespace-nowrap">ขายปกติ</button>
+            <button onclick="switchTab('custom')" id="btn-custom" class="text-gray-400 hover:text-white px-4 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap">ระบุเอง</button>
+            <button onclick="switchTab('history')" id="btn-history" class="text-gray-400 hover:text-white px-4 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap">ประวัติ</button>
+            <button onclick="switchTab('report')" id="btn-report" class="text-gray-400 hover:text-white px-4 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap">รายงาน</button>
+        </div>
+    </header>
+
+    <!-- Main Container -->
+    <main class="max-w-md mx-auto p-3.5 space-y-5">
+
+        <!-- TAB 1: POS (หน้าขายปกติ) -->
+        <section id="tab-pos" class="space-y-4">
+            <!-- ตารางสินค้า -->
+            <div class="grid grid-cols-3 gap-3" id="product-grid">
+                <!-- JS จะโหลดปุ่มสินค้ามาใส่ตรงนี้ -->
+            </div>
+
+            <!-- ตะกร้าสินค้า (Sticky ด้านล่าง) -->
+            <div class="bg-[#181b22] border border-[#2a2f3d] p-4 rounded-2xl shadow-xl space-y-3 sticky bottom-4 z-30">
+                <div class="flex justify-between items-center border-b border-[#2a2f3d] pb-2">
+                    <h2 class="font-medium text-sm tracking-wider text-gray-300">ตะกร้าสินค้า</h2>
+                    <span onclick="clearCart()" class="text-rose-400 text-xs cursor-pointer hover:underline">ล้างทั้งหมด</span>
+                </div>
+                
+                <div id="cart-list" class="max-h-40 overflow-y-auto space-y-2.5 text-sm pr-1">
+                    <p class="text-gray-500 text-center py-6 text-xs">ยังไม่มีสินค้าในตะกร้า</p>
+                </div>
+                
+                <div class="flex justify-between font-semibold text-lg border-t border-[#2a2f3d] pt-3">
+                    <span class="text-gray-400 text-sm">รวมสุทธิ:</span>
+                    <span id="cart-total" class="text-[#d4af37]">0 บาท</span>
+                </div>
+
+                <div class="space-y-3 pt-1">
+                    <div class="grid grid-cols-3 gap-2">
+                        <button onclick="setPayment('เงินสด')" id="pay-cash" class="pay-btn border py-2 rounded-xl text-sm font-medium bg-[#2a2f3d] border-[#d4af37] text-[#d4af37] transition">เงินสด</button>
+                        <button onclick="setPayment('โอนเงิน')" id="pay-transfer" class="pay-btn border border-[#2a2f3d] py-2 rounded-xl text-sm font-medium text-gray-400 bg-[#181b22] transition">โอนเงิน</button>
+                        <button onclick="setPayment('เครดิต')" id="pay-credit" class="pay-btn border border-[#2a2f3d] py-2 rounded-xl text-sm font-medium text-gray-400 bg-[#181b22] transition">เครดิต</button>
+                    </div>
+                    <button onclick="checkout()" class="w-full bg-[#d4af37] text-black py-3 rounded-xl text-sm font-semibold shadow-md hover:bg-[#c49f27] transition active:scale-[0.98]">
+                        ยืนยันการขาย & พิมพ์บิล
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB 2: ระบุเอง (ขายสินค้านอกเมนู) -->
+        <section id="tab-custom" class="hidden space-y-4">
+            <div class="bg-[#181b22] border border-[#2a2f3d] p-5 rounded-2xl shadow-xl space-y-4">
+                <h2 class="font-medium text-sm tracking-wider text-gray-300">✍️ ระบุสินค้าและราคา</h2>
+                <div class="space-y-3 text-sm">
+                    <div>
+                        <label class="text-gray-400 mb-1.5 block">ชื่อสินค้า / รายการ</label>
+                        <input type="text" id="custom-name" placeholder="เช่น เค้กฝอยทองหน้านิ่ม" class="w-full border border-[#2a2f3d] p-3 rounded-xl focus:outline-none focus:border-[#d4af37] bg-[#111318] text-white placeholder-gray-600">
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="text-gray-400 mb-1.5 block">ราคาต่อหน่วย (บาท)</label>
+                            <input type="number" id="custom-price" placeholder="0" class="w-full border border-[#2a2f3d] p-3 rounded-xl focus:outline-none focus:border-[#d4af37] bg-[#111318] text-white placeholder-gray-600">
+                        </div>
+                        <div>
+                            <label class="text-gray-400 mb-1.5 block">จำนวน</label>
+                            <input type="number" id="custom-qty" value="1" min="1" class="w-full border border-[#2a2f3d] p-3 rounded-xl focus:outline-none focus:border-[#d4af37] bg-[#111318] text-white">
+                        </div>
+                    </div>
+                    <button onclick="addCustomItem()" class="w-full bg-[#d4af37] text-black py-3 rounded-xl font-semibold hover:bg-[#c49f27] transition mt-2">
+                        + เพิ่มเข้าระบบขาย / ตะกร้า
+                    </button>
+                </div>
+            </div>
+
+            <div class="bg-[#181b22] border border-[#2a2f3d] p-4 rounded-2xl shadow-xl space-y-3">
+                <div class="flex justify-between items-center border-b border-[#2a2f3d] pb-2">
+                    <h2 class="font-medium text-sm tracking-wider text-gray-300">ตะกร้าปัจจุบัน</h2>
+                    <span onclick="clearCart()" class="text-rose-400 text-xs cursor-pointer hover:underline">ล้างทั้งหมด</span>
+                </div>
+                <div id="cart-list-custom" class="max-h-40 overflow-y-auto space-y-2.5 text-sm pr-1">
+                    <p class="text-gray-500 text-center py-6 text-xs">ยังไม่มีสินค้าในตะกร้า</p>
+                </div>
+                <div class="flex justify-between font-semibold text-lg border-t border-[#2a2f3d] pt-3">
+                    <span class="text-gray-400 text-sm">รวมสุทธิ:</span>
+                    <span id="cart-total-custom" class="text-[#d4af37]">0 บาท</span>
+                </div>
+                <button onclick="checkout()" class="w-full bg-[#d4af37] text-black py-3 rounded-xl text-sm font-semibold shadow hover:bg-[#c49f27] transition">
+                    ยืนยันการขาย & พิมพ์บิล
+                </button>
+            </div>
+        </section>
+
+        <!-- TAB 3: ประวัติ (ดูบิลเก่า) -->
+        <section id="tab-history" class="hidden space-y-4">
+            <div class="flex justify-between items-center">
+                <h2 class="font-medium text-sm tracking-wider text-gray-300">ประวัติการขายย้อนหลัง</h2>
+                <span onclick="confirmClearAllHistory()" class="text-rose-400 text-xs cursor-pointer hover:underline">ลบทั้งหมด</span>
+            </div>
+            <div id="history-list" class="space-y-3">
+                <!-- JS จะโหลดประวัติมาใส่ตรงนี้ -->
+            </div>
+        </section>
+
+        <!-- TAB 4: รายงาน (ยอดขาย) -->
+        <section id="tab-report" class="hidden space-y-5">
+            <div class="bg-[#181b22] border border-[#2a2f3d] p-5 rounded-2xl shadow-xl space-y-4">
+                <h2 class="font-medium text-sm tracking-wider text-gray-300">รายงานยอดขาย</h2>
+                <div class="flex gap-3">
+                    <select id="report-type" onchange="toggleReportFilter()" class="border border-[#2a2f3d] bg-[#111318] text-white p-3 rounded-xl text-sm w-1/2 focus:outline-none focus:border-[#d4af37]">
+                        <option value="daily">รายวัน</option>
+                        <option value="monthly">รายเดือน</option>
+                        <option value="yearly">รายปี</option>
+                    </select>
+                    <input type="date" id="filter-date" onchange="generateReport()" class="border border-[#2a2f3d] bg-[#111318] text-white p-3 rounded-xl text-sm w-1/2 focus:outline-none focus:border-[#d4af37]">
+                    <input type="month" id="filter-month" onchange="generateReport()" class="border border-[#2a2f3d] bg-[#111318] text-white p-3 rounded-xl text-sm w-1/2 hidden focus:outline-none focus:border-[#d4af37]">
+                    <select id="filter-year" onchange="generateReport()" class="border border-[#2a2f3d] bg-[#111318] text-white p-3 rounded-xl text-sm w-1/2 hidden focus:outline-none focus:border-[#d4af37]"></select>
+                </div>
+                <div class="bg-[#111318] p-5 rounded-xl text-center border border-[#2a2f3d]">
+                    <p class="text-sm text-gray-400 font-medium">ยอดขายรวมช่วงเวลานี้</p>
+                    <p id="report-total" class="text-3xl font-semibold text-[#d4af37] mt-1">0 บาท</p>
+                </div>
+            </div>
+            <div class="bg-[#181b22] border border-[#2a2f3d] p-5 rounded-2xl shadow-xl">
+                <h3 class="font-medium text-sm tracking-wider text-gray-300 mb-4">🔥 สินค้าขายดี (ตามจำนวนชิ้น)</h3>
+                <div id="top-products" class="space-y-3 text-sm">
+                    <!-- JS จะโหลดข้อมูลมาใส่ -->
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- MODAL ดูรายละเอียดบิล / จัดการบิล -->
+    <div id="modal-bill" class="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-[#181b22] border border-[#2a2f3d] rounded-2xl w-full max-w-sm p-5 shadow-2xl space-y-4 max-h-[90vh] flex flex-col">
+            <div class="flex justify-between items-center border-b border-[#2a2f3d] pb-3">
+                <div>
+                    <h3 class="font-semibold text-base text-[#d4af37]" id="modal-bill-id">บิล #XXX</h3>
+                    <p class="text-xs text-gray-500" id="modal-bill-date">--/--/----</p>
+                </div>
+                <button onclick="closeModalBill()" class="text-gray-400 hover:text-white text-2xl font-bold px-2">&times;</button>
+            </div>
+            
+            <!-- ส่วนแสดงรายการใน Modal -->
+            <div id="modal-bill-items" class="flex-grow overflow-y-auto space-y-2 text-sm py-1 border-b border-dashed border-[#2a2f3d]"></div>
+
+            <div class="space-y-2 text-sm">
+                <div class="flex justify-between text-gray-400">
+                    <span>ช่องทางชำระเงิน:</span>
+                    <span id="modal-bill-paytype" class="font-medium text-gray-200"></span>
+                </div>
+                <div class="flex justify-between font-semibold text-base text-[#d4af37] pt-2">
+                    <span>ยอดรวมสุทธิ:</span>
+                    <span id="modal-bill-total">0 บาท</span>
+                </div>
+            </div>
+
+            <!-- ปุ่มการกระทำใน Modal -->
+            <div class="grid grid-cols-3 gap-2 pt-2">
+                <button onclick="printModalBill()" class="bg-[#2a2f3d] text-gray-200 py-2.5 rounded-xl text-xs font-medium hover:bg-opacity-80 transition">พิมพ์บิล</button>
+                <button onclick="downloadBillAsImage()" class="bg-[#d4af37] text-black py-2.5 rounded-xl text-xs font-semibold hover:bg-[#c49f27] transition">บันทึกรูป</button>
+                <button onclick="deleteModalBill()" class="bg-rose-500/20 text-rose-400 py-2.5 rounded-xl text-xs font-medium hover:bg-rose-500/30 transition">ลบบิลนี้</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ส่วนที่ซ่อนไว้สำหรับพิมพ์ผ่าน Browser (Thermal Printer) -->
+    <div id="receipt-print-area" class="hidden">
+        <div style="text-align: center; margin-bottom: 8px;">
+            <h3 style="font-size: 16px; font-weight: bold; margin: 0;">ขนมบ้านเสือ</h3>
+            <p style="font-size: 11px; margin: 2px 0;">ใบเสร็จรับเงิน / Receipt</p>
+            <p id="print-receipt-date" style="font-size: 10px; margin: 0;"></p>
+        </div>
+        <div style="border-top: 1px dashed black; border-bottom: 1px dashed black; padding: 6px 0; margin: 6px 0;">
+            <div id="print-receipt-items" style="font-size: 11px;"></div>
+        </div>
+        <div style="font-size: 11px; margin-bottom: 8px;">
+            <div style="display: flex; justify-content: space-between;">
+                <span>ชำระโดย:</span>
+                <span id="print-receipt-paytype"></span>
+            </div>
+            <div style="display: flex; justify-content: space-between; font-weight: bold; font-size: 13px; margin-top: 4px;">
+                <span>ยอดรวมสุทธิ:</span>
+                <span id="print-receipt-total"></span>
+            </div>
+        </div>
+        <div style="text-align: center; font-size: 10px; border-top: 1px dotted black; padding-top: 4px;">
+            <p style="margin: 0;">🙏 ขอบคุณที่อุดหนุนค่ะ 🙏</p>
+        </div>
+    </div>
+
+    <!-- ส่วนที่ซ่อนไว้สำหรับ Render เป็นรูปภาพใบเสร็จเพื่อดาวน์โหลด -->
+    <div id="receipt-download-container">
+        <div id="receipt-download-content" style="width: 320px; background: #ffffff; color: #000000; padding: 24px; font-family: 'Prompt', sans-serif; border-radius: 12px;">
+            <div style="text-align: center; margin-bottom: 16px;">
+                <h2 style="font-size: 20px; font-weight: bold; margin: 0; color: #d4af37;">✨ ขนมบ้านเสือ</h2>
+                <p style="font-size: 12px; color: #555; margin: 4px 0 0 0;">ใบเสร็จรับเงิน / Receipt</p>
+            </div>
+            <div style="font-size: 12px; color: #333; margin-bottom: 12px; border-bottom: 1px solid #eee; padding-bottom: 8px;">
+                <div style="display: flex; justify-content: space-between;" id="dl-receipt-id">ID: #000</div>
+                <div style="display: flex; justify-content: space-between;" id="dl-receipt-date">--/--/----</div>
+            </div>
+            <div id="dl-receipt-items" style="font-size: 13px; margin-bottom: 12px; border-bottom: 1px dashed #ccc; padding-bottom: 12px;"></div>
+            <div style="font-size: 13px; margin-bottom: 16px;">
+                <div style="display: flex; justify-content: space-between; color: #555;">
+                    <span>ช่องทางชำระเงิน:</span>
+                    <span id="dl-receipt-paytype" style="font-weight: 500; color: #000;"></span>
+                </div>
+                <div style="display: flex; justify-content: space-between; font-size: 16px; font-weight: bold; margin-top: 8px; border-top: 1px solid #eee; padding-top: 8px;">
+                    <span>ยอดรวมสุทธิ:</span>
+                    <span id="dl-receipt-total" style="color: #d4af37;">0 บาท</span>
+                </div>
+            </div>
+            <div style="text-align: center; font-size: 11px; color: #775500; border-top: 1px dotted #ccc; padding-top: 12px;">
+                <p style="margin: 0;">🙏 ขอบคุณที่อุดหนุนค่ะ 🙏</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- JavaScript หลักของระบบ -->
+    <script>
+        const products = [
+            { id: 1, name: "เค้กกล้วยหอม", price: 20 },
+            { id: 2, name: "ปั้นขลิบ", price: 22 },
+            { id: 3, name: "ครองแครง", price: 15 },
+            { id: 4, name: "หัวเราะ", price: 20 },
+            { id: 5, name: "ผูกรัก", price: 25 },
+	        { id: 6, name: "ปั้นขลิบเล็ก", price: 15 },
+	        { id: 7, name: "เค้กกล้วยหอมเล็ก", price: 15 },
+	        { id: 8, name: "ถั่วงาหวาน", price: 70 },
+            { id: 9, name: "ถั่วเค็ม", price: 70 }
+        ];
+
+        let cart = [];
+        let orders = JSON.parse(localStorage.getItem('tiger_bakery_orders')) || [];
+        let currentPayment = 'เงินสด';
+        let currentModalOrderId = null;
+
+        window.onload = function() {
+            renderProducts();
+            renderCart();
+            initReportFilters();
+        };
+
+        function switchTab(tabName) {
+            ['pos', 'custom', 'history', 'report'].forEach(t => {
+                document.getElementById(`tab-${t}`).classList.add('hidden');
+                document.getElementById(`btn-${t}`).className = 'text-gray-400 hover:text-white px-4 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap';
+            });
+            document.getElementById(`tab-${tabName}`).classList.remove('hidden');
+            document.getElementById(`btn-${tabName}`).className = 'bg-[#d4af37] text-black px-4 py-1.5 rounded-lg text-xs font-medium transition shadow whitespace-nowrap';
+
+            if (tabName === 'history') renderHistory();
+            if (tabName === 'report') generateReport();
+        }
+
+        function renderProducts() {
+            const grid = document.getElementById('product-grid');
+            grid.innerHTML = products.map(p => `
+                <button onclick="addToCart(${p.id})" class="bg-[#181b22] border border-[#2a2f3d] p-3 rounded-2xl text-left hover:border-[#d4af37] transition flex flex-col justify-between h-24 shadow group active:scale-95">
+                    <span class="font-medium text-xs text-gray-200 line-clamp-2 group-hover:text-[#d4af37]">${p.name}</span>
+                    <span class="text-sm font-semibold text-[#d4af37]">${p.price}.-</span>
+                </button>
+            `).join('');
+        }
+
+        function addToCart(productId) {
+            const product = products.find(p => p.id === productId);
+            const existing = cart.find(item => item.id === productId);
+            if (existing) {
+                existing.qty++;
+            } else {
+                cart.push({ id: product.id, name: product.name, price: product.price, qty: 1 });
+            }
+            renderCart();
+        }
+
+        function addCustomItem() {
+            const name = document.getElementById('custom-name').value.trim();
+            const price = parseFloat(document.getElementById('custom-price').value);
+            const qty = parseInt(document.getElementById('custom-qty').value) || 1;
+
+            if (!name || isNaN(price) || price <= 0) {
+                alert('กรุณากรอกชื่อสินค้าและราคาให้ถูกต้อง');
+                return;
+            }
+
+            cart.push({ id: 'custom_' + Date.now(), name: name, price: price, qty: qty });
+            
+            document.getElementById('custom-name').value = '';
+            document.getElementById('custom-price').value = '';
+            document.getElementById('custom-qty').value = '1';
+            
+            renderCart();
+            alert('เพิ่มสินค้าเข้าตะกร้าแล้ว');
+        }
+
+        function renderCart() {
+            const cartHTML = cart.length === 0 
+                ? '<p class="text-gray-500 text-center py-6 text-xs">ยังไม่มีสินค้าในตะกร้า</p>'
+                : cart.map((item, index) => `
+                    <div class="flex justify-between items-center bg-[#111318] p-2.5 rounded-xl border border-[#2a2f3d]">
+                        <div class="truncate pr-2">
+                            <p class="text-xs font-medium text-gray-200 truncate">${item.name}</p>
+                            <p class="text-[11px] text-[#d4af37]">${item.price}.- × ${item.qty}</p>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <button onclick="changeQty(${index}, -1)" class="w-6 h-6 bg-[#2a2f3d] text-white rounded-md text-xs font-bold">-</button>
+                            <span class="text-xs font-semibold w-4 text-center">${item.qty}</span>
+                            <button onclick="changeQty(${index}, 1)" class="w-6 h-6 bg-[#2a2f3d] text-white rounded-md text-xs font-bold">+</button>
+                        </div>
+                    </div>
+                `).join('');
+
+            document.getElementById('cart-list').innerHTML = cartHTML;
+            document.getElementById('cart-list-custom').innerHTML = cartHTML;
+
+            const total = cart.reduce((sum, item) => sum + (item.price * item.qty), 0);
+            document.getElementById('cart-total').innerText = `${total.toLocaleString()} บาท`;
+            document.getElementById('cart-total-custom').innerText = `${total.toLocaleString()} บาท`;
+        }
+
+        function changeQty(index, change) {
+            cart[index].qty += change;
+            if (cart[index].qty <= 0) {
+                cart.splice(index, 1);
+            }
+            renderCart();
+        }
+
+        function clearCart() {
+            cart = [];
+            renderCart();
+        }
+
+        function setPayment(type) {
+            currentPayment = type;
+            ['cash', 'transfer', 'credit'].forEach(t => {
+                const btn = document.getElementById(`pay-${t}`);
+                if (btn) {
+                    btn.className = 'pay-btn border border-[#2a2f3d] py-2 rounded-xl text-sm font-medium text-gray-400 bg-[#181b22] transition';
+                }
+            });
+            const activeId = type === 'เงินสด' ? 'pay-cash' : type === 'โอนเงิน' ? 'pay-transfer' : 'pay-credit';
+            const activeBtn = document.getElementById(activeId);
+            if (activeBtn) {
+                activeBtn.className = 'pay-btn border py-2 rounded-xl text-sm font-medium bg-[#2a2f3d] border-[#d4af37] text-[#d4af37] transition';
+            }
+        }
+
+        function checkout() {
+            if (cart.length === 0) {
+                alert('กรุณาเลือกสินค้าใส่ตะกร้าก่อนทำรายการ');
+                return;
+            }
+
+            const total = cart.reduce((sum, item) => sum + (item.price * item.qty), 0);
+            const newOrder = {
+                id: Date.now().toString().slice(-6),
+                date: new Date().toISOString(),
+                items: [...cart],
+                total: total,
+                payment: currentPayment
+            };
+
+            orders.unshift(newOrder);
+            localStorage.setItem('tiger_bakery_orders', JSON.stringify(orders));
+
+            clearCart();
+            openModalBill(newOrder.id);
+        }
+
+        function openModalBill(orderId) {
+            currentModalOrderId = orderId;
+            const order = orders.find(o => o.id === orderId);
+            if (!order) return;
+
+            document.getElementById('modal-bill-id').innerText = `บิล #${order.id}`;
+            document.getElementById('modal-bill-date').innerText = new Date(order.date).toLocaleString('th-TH');
+            document.getElementById('modal-bill-paytype').innerText = order.payment;
+            document.getElementById('modal-bill-total').innerText = `${order.total.toLocaleString()} บาท`;
+
+            document.getElementById('modal-bill-items').innerHTML = order.items.map(i => `
+                <div class="flex justify-between items-center text-gray-300">
+                    <span>${i.name} ×${i.qty}</span>
+                    <span class="font-medium text-white">${i.price * i.qty}.-</span>
+                </div>
+            `).join('');
+
+            document.getElementById('modal-bill').classList.remove('hidden');
+        }
+
+        function closeModalBill() {
+            document.getElementById('modal-bill').classList.add('hidden');
+            currentModalOrderId = null;
+        }
+
+        function printModalBill() {
+            const order = orders.find(o => o.id === currentModalOrderId);
+            if (!order) return;
+
+            document.getElementById('print-receipt-date').innerText = new Date(order.date).toLocaleString('th-TH');
+            document.getElementById('print-receipt-paytype').innerText = order.payment;
+            document.getElementById('print-receipt-total').innerText = `${order.total.toLocaleString()} บาท`;
+            document.getElementById('print-receipt-items').innerHTML = order.items.map(i => `
+                <div style="display: flex; justify-content: space-between; margin-bottom: 2px;">
+                    <span>${i.name} x${i.qty}</span>
+                    <span>${i.price * i.qty}</span>
+                </div>
+            `).join('');
+
+            window.print();
+        }
+
+        // ระบบบันทึกรูปผ่าน Modal ให้กดค้างเซฟ (ชัวร์ที่สุดบน Safari/iOS)
+        async function downloadBillAsImage() {
+            const order = orders.find(o => o.id === currentModalOrderId);
+            if (!order) return;
+
+            document.getElementById('dl-receipt-id').innerText = `ID: #${order.id}`;
+            document.getElementById('dl-receipt-date').innerText = new Date(order.date).toLocaleString('th-TH');
+            document.getElementById('dl-receipt-items').innerHTML = order.items.map(i => `
+                <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
+                    <span>${i.name} ×${i.qty}</span>
+                    <span style="font-weight: 500;">${i.price * i.qty}.-</span>
+                </div>
+            `).join('');
+            document.getElementById('dl-receipt-total').innerText = `${order.total.toLocaleString()} บาท`;
+            document.getElementById('dl-receipt-paytype').innerText = order.payment;
+
+            const targetElement = document.getElementById('receipt-download-content');
+
+            try {
+                const canvas = await html2canvas(targetElement, { scale: 2 });
+                const imageURL = canvas.toDataURL('image/png');
+
+                let previewModal = document.getElementById('receipt-preview-modal');
+                if (!previewModal) {
+                    previewModal = document.createElement('div');
+                    previewModal.id = 'receipt-preview-modal';
+                    previewModal.style.cssText = 'position:fixed; inset:0; background:rgba(0,0,0,0.85); z-index:9999; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:20px;';
+                    document.body.appendChild(previewModal);
+                }
+
+                previewModal.innerHTML = `
+                    <div style="background:#181b22; border:1px solid #2a2f3d; padding:16px; border-radius:16px; max-width:320px; width:100%; text-align:center; box-shadow:0 10px 25px rgba(0,0,0,0.5);">
+                        <p style="color:#d4af37; font-size:13px; font-weight:600; margin-bottom:10px;">กดค้างที่รูปภาพเพื่อบันทึก</p>
+                        <img src="${imageURL}" style="width:100%; border-radius:8px; margin-bottom:12px; border:1px solid #2a2f3d;" alt="Receipt">
+                        <button onclick="document.getElementById('receipt-preview-modal').style.display='none'" style="width:100%; background:#d4af37; color:#000; padding:10px; border-radius:10px; font-weight:600; font-size:12px; border:none; cursor:pointer;">ปิดหน้าต่าง</button>
+                    </div>
+                `;
+                previewModal.style.display = 'flex';
+
+            } catch (err) {
+                alert('ไม่สามารถสร้างรูปภาพได้ กรุณาลองใหม่อีกครั้ง');
+            }
+        }
+
+        function deleteModalBill() {
+            if (confirm('คุณต้องการลบบิลนี้ใช่หรือไม่?')) {
+                orders = orders.filter(o => o.id !== currentModalOrderId);
+                localStorage.setItem('tiger_bakery_orders', JSON.stringify(orders));
+                closeModalBill();
+                renderHistory();
+            }
+        }
+
+        function renderHistory() {
+            const historyList = document.getElementById('history-list');
+            if (orders.length === 0) {
+                historyList.innerHTML = '<p class="text-gray-500 text-center py-10 text-xs">ยังไม่มีประวัติการขาย</p>';
+                return;
+            }
+
+            historyList.innerHTML = orders.map(order => `
+                <div onclick="openModalBill('${order.id}')" class="bg-[#181b22] border border-[#2a2f3d] p-4 rounded-2xl flex justify-between items-center cursor-pointer hover:border-[#d4af37] transition shadow">
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <span class="font-semibold text-sm text-[#d4af37]">บิล #${order.id}</span>
+                            <span class="text-[10px] bg-[#2a2f3d] text-gray-300 px-2 py-0.5 rounded-full">${order.payment}</span>
+                        </div>
+                        <p class="text-xs text-gray-400 mt-1">${new Date(order.date).toLocaleString('th-TH')}</p>
+                    </div>
+                    <div class="text-right">
+                        <span class="font-semibold text-base text-white">${order.total.toLocaleString()}.-</span>
+                        <p class="text-[11px] text-gray-500">${order.items.length} รายการ</p>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function confirmClearAllHistory() {
+            if (confirm('⚠️ คำเตือน: ประวัติการขายทั้งหมดจะถูกลบและไม่สามารถกู้คืนได้ ต้องการดำเนินการต่อหรือไม่?')) {
+                orders = [];
+                localStorage.removeItem('tiger_bakery_orders');
+                renderHistory();
+            }
+        }
+
+        function initReportFilters() {
+            const now = new Date();
+            const year = now.getFullYear();
+            const month = String(now.getMonth() + 1).padStart(2, '0');
+            const day = String(now.getDate()).padStart(2, '0');
+
+            document.getElementById('filter-date').value = `${year}-${month}-${day}`;
+            document.getElementById('filter-month').value = `${year}-${month}`;
+
+            const yearSelect = document.getElementById('filter-year');
+            yearSelect.innerHTML = '';
+            for (let y = year; y >= year - 3; y--) {
+                yearSelect.innerHTML += `<option value="${y}">${y + 543}</option>`;
+            }
+        }
+
+        function toggleReportFilter() {
+            const type = document.getElementById('report-type').value;
+            document.getElementById('filter-date').classList.toggle('hidden', type !== 'daily');
+            document.getElementById('filter-month').classList.toggle('hidden', type !== 'monthly');
+            document.getElementById('filter-year').classList.toggle('hidden', type !== 'yearly');
+            generateReport();
+        }
+
+        function generateReport() {
+            const type = document.getElementById('report-type').value;
+            let filteredOrders = [...orders];
+
+            if (type === 'daily') {
+                const dateVal = document.getElementById('filter-date').value;
+                if (dateVal) {
+                    filteredOrders = orders.filter(o => o.date.startsWith(dateVal));
+                }
+            } else if (type === 'monthly') {
+                const monthVal = document.getElementById('filter-month').value;
+                if (monthVal) {
+                    filteredOrders = orders.filter(o => o.date.startsWith(monthVal));
+                }
+            } else if (type === 'yearly') {
+                const yearVal = document.getElementById('filter-year').value;
+                if (yearVal) {
+                    filteredOrders = orders.filter(o => o.date.startsWith(yearVal));
+                }
+            }
+
+            const totalRevenue = filteredOrders.reduce((sum, o) => sum + o.total, 0);
+            document.getElementById('report-total').innerText = `${totalRevenue.toLocaleString()} บาท`;
+
+            const productSales = {};
+            filteredOrders.forEach(o => {
+                o.items.forEach(i => {
+                    if (!productSales[i.name]) {
+                        productSales[i.name] = { qty: 0, revenue: 0 };
+                    }
+                    productSales[i.name].qty += i.qty;
+                    productSales[i.name].revenue += (i.price * i.qty);
+                });
+            });
+
+            const sortedProducts = Object.entries(productSales).sort((a, b) => b[1].qty - a[1].qty);
+            const topProductsContainer = document.getElementById('top-products');
+
+            if (sortedProducts.length === 0) {
+                topProductsContainer.innerHTML = '<p class="text-gray-500 text-center py-4 text-xs">ไม่มีข้อมูลการขายในช่วงเวลานี้</p>';
+                return;
+            }
+
+            topProductsContainer.innerHTML = sortedProducts.map(([name, data], idx) => `
+                <div class="flex justify-between items-center bg-[#111318] p-3 rounded-xl border border-[#2a2f3d]">
+                    <div class="flex items-center gap-3">
+                        <span class="w-6 h-6 flex items-center justify-center bg-[#2a2f3d] text-[#d4af37] font-bold text-xs rounded-full">${idx + 1}</span>
+                        <span class="text-gray-200 font-medium">${name}</span>
+                    </div>
+                    <div class="text-right">
+                        <span class="text-[#d4af37] font-semibold">${data.qty} ชิ้น</span>
+                        <p class="text-[11px] text-gray-500">${data.revenue.toLocaleString()} บาท</p>
+                    </div>
+                </div>
+            `).join('');
+        }
+    </script>
+</body>
+</html>
